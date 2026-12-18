@@ -825,6 +825,14 @@ static inline bool xdl_dsym_is_match(const char *str, const char *sym, size_t sy
   }
 }
 
+static bool xdl_dsym_is_fragment(const char *suffix) {
+  for (const char *p = strchr(suffix, '.'); NULL != p; p = strchr(p + 1, '.')) {
+    if (0 != strncmp(p, ".cold", 5) && 0 != strncmp(p, ".part", 5)) continue;
+    if ('\0' == p[5] || '.' == p[5] || '$' == p[5]) return true;
+  }
+  return false;
+}
+
 void *xdl_dsym(void *handle, const char *symbol, size_t *symbol_size) {
   if (NULL == handle || NULL == symbol) return NULL;
   if (NULL != symbol_size) *symbol_size = 0;
@@ -838,6 +846,7 @@ void *xdl_dsym(void *handle, const char *symbol, size_t *symbol_size) {
   // find symbol
   size_t symbol_len = strlen(symbol);
   ElfW(Sym) *suffix_match = NULL;
+  ElfW(Sym) *notype_match = NULL;
   for (size_t i = 0; i < self->symtab_cnt; i++) {
     ElfW(Sym) *sym = self->symtab + i;
 
@@ -847,9 +856,14 @@ void *xdl_dsym(void *handle, const char *symbol, size_t *symbol_size) {
     if (!xdl_dsym_is_match(name, symbol, symbol_len)) continue;
 
     if ('\0' == name[symbol_len]) return xdl_resolve_symbol_address(self, sym, symbol_size);
-    if (NULL == suffix_match && STT_NOTYPE != ELF_ST_TYPE(sym->st_info)) suffix_match = sym;
+    if (NULL != suffix_match) continue;
+    if (STT_NOTYPE != ELF_ST_TYPE(sym->st_info))
+      suffix_match = sym;
+    else if (NULL == notype_match && !xdl_dsym_is_fragment(name + symbol_len))
+      notype_match = sym;
   }
 
+  if (NULL == suffix_match) suffix_match = notype_match;
   if (NULL == suffix_match) return NULL;
   return xdl_resolve_symbol_address(self, suffix_match, symbol_size);
 }
